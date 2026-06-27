@@ -140,6 +140,40 @@ def test_contains_keys(tmp_path):
     assert res.per_test_pass["t"] is True
 
 
+def test_regex_match_redos_is_bounded():
+    """A subject's crafted output must not hang the harness on a backtracking
+    regex; the bounded search returns (fail-closed) instead of spinning forever.
+    """
+    import time
+
+    evil = r"(a+)+$"
+    # 25 a's + a non-match: enough backtracking to exceed the watchdog budget,
+    # but small enough that the abandoned daemon thread unwinds quickly after.
+    payload = {"x": "a" * 25 + "b"}
+    t0 = time.time()
+    res = runner.evaluate_assertion(Assertion("regex_match", evil), payload, 0)
+    elapsed = time.time() - t0
+    assert res is False  # fail-closed, no match
+    # Forward progress: the *call* must return promptly even under CPU
+    # contention. Generous bound — the point is "does not hang", not a tight SLA.
+    assert elapsed < 10.0, f"regex_match was not bounded (took {elapsed:.1f}s)"
+
+
+def test_regex_match_oversized_payload_fails_closed():
+    """A pathologically long subject output is rejected (fail-closed) before any
+    expensive scan, so length alone cannot be used to stall the harness."""
+    huge = "a" * (64 * 1024 + 1)
+    res = runner.evaluate_assertion(Assertion("regex_match", r"a"), huge, 0)
+    assert res is False
+
+
+def test_regex_match_normal_still_works():
+    res = runner.evaluate_assertion(
+        Assertion("regex_match", r'"ok":\s*true'), {"ok": True}, 0
+    )
+    assert res is True
+
+
 def test_bool_int_distinguished():
     # true must not equal 1 (JSON type-strictness)
     assert runner.evaluate_assertion(Assertion("equals", {"a": True}), {"a": 1}, 0) is False

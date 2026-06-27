@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "evalsmith"
+version = "0.1.0"
+description = "CLI for running behavioral eval suites against AI capability implementations with mutation-testing guarantees."
+requires-python = ">=3.11"
+dependencies = ["tomli>=2.0; python_version < '3.11'"]
+
+[project.optional-dependencies]
+test = ["pytest>=8.0"]
+
+[project.scripts]
+evalsmith = "evalsmith.cli:main"
+
+[tool.setuptools]
+packages = ["evalsmith"]
+
+[tool.pytest.ini_options]
+# Only collect classes literally named Test* with no __init__; the model
+# dataclasses (TestCase, TestOutcome, TestDiscrimination) are domain objects,
+# not test classes — pytest already skips them, this just silences the warning.
+filterwarnings = ["ignore::pytest.PytestCollectionWarning"]
+testpaths = ["tests"]

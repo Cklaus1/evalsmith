@@ -1,0 +1,30 @@
+{"id": "basic_two_fields", "input": {"record": {"a": 1, "b": 2, "c": 3}, "fields": ["a", "b"]}, "assertion": {"kind": "equals", "target": {"result": {"a": 1, "b": 2}}}, "weight": 1}
+{"id": "whitelist_excludes_extra", "input": {"record": {"a": 1, "b": 2, "secret": "x"}, "fields": ["a"]}, "assertion": {"kind": "equals", "target": {"result": {"a": 1}}}, "weight": 2}
+{"id": "missing_field_is_null", "input": {"record": {"a": 1}, "fields": ["a", "missing"]}, "assertion": {"kind": "equals", "target": {"result": {"a": 1, "missing": null}}}, "weight": 1}
+{"id": "all_missing_all_null", "input": {"record": {"x": 9}, "fields": ["a", "b"]}, "assertion": {"kind": "equals", "target": {"result": {"a": null, "b": null}}}, "weight": 1}
+{"id": "empty_fields_empty_object", "input": {"record": {"a": 1, "b": 2}, "fields": []}, "assertion": {"kind": "equals", "target": {"result": {}}}, "weight": 2}
+{"id": "empty_record_all_null", "input": {"record": {}, "fields": ["a", "b"]}, "assertion": {"kind": "equals", "target": {"result": {"a": null, "b": null}}}, "weight": 1}
+{"id": "preserve_string_value", "input": {"record": {"name": "Alice"}, "fields": ["name"]}, "assertion": {"kind": "equals", "target": {"result": {"name": "Alice"}}}, "weight": 1}
+{"id": "preserve_int_not_string", "input": {"record": {"count": 42}, "fields": ["count"]}, "assertion": {"kind": "jsonpath_equals", "target": {"path": "result.count", "value": 42}}, "weight": 2}
+{"id": "preserve_bool_true", "input": {"record": {"active": true}, "fields": ["active"]}, "assertion": {"kind": "equals", "target": {"result": {"active": true}}}, "weight": 1}
+{"id": "preserve_bool_false", "input": {"record": {"active": false}, "fields": ["active"]}, "assertion": {"kind": "equals", "target": {"result": {"active": false}}}, "weight": 1}
+{"id": "preserve_null_value", "input": {"record": {"a": null}, "fields": ["a"]}, "assertion": {"kind": "equals", "target": {"result": {"a": null}}}, "weight": 1}
+{"id": "preserve_nested_object", "input": {"record": {"meta": {"k": "v"}}, "fields": ["meta"]}, "assertion": {"kind": "equals", "target": {"result": {"meta": {"k": "v"}}}}, "weight": 1}
+{"id": "preserve_list_value", "input": {"record": {"tags": [1, 2, 3]}, "fields": ["tags"]}, "assertion": {"kind": "equals", "target": {"result": {"tags": [1, 2, 3]}}}, "weight": 1}
+{"id": "case_sensitive_keys", "input": {"record": {"Name": "Bob"}, "fields": ["name"]}, "assertion": {"kind": "equals", "target": {"result": {"name": null}}}, "weight": 2}
+{"id": "case_sensitive_present", "input": {"record": {"Name": "Bob", "name": "carol"}, "fields": ["Name"]}, "assertion": {"kind": "equals", "target": {"result": {"Name": "Bob"}}}, "weight": 2}
+{"id": "no_field_leakage", "input": {"record": {"a": 1, "b": 2, "c": 3, "d": 4}, "fields": ["b"]}, "assertion": {"kind": "contains_keys", "target": ["result"]}, "weight": 1}
+{"id": "exactly_requested_keys", "input": {"record": {"a": 1, "b": 2, "c": 3, "d": 4}, "fields": ["b"]}, "assertion": {"kind": "equals", "target": {"result": {"b": 2}}}, "weight": 2}
+{"id": "field_order_independent", "input": {"record": {"a": 1, "b": 2}, "fields": ["b", "a"]}, "assertion": {"kind": "equals", "target": {"result": {"a": 1, "b": 2}}}, "weight": 1}
+{"id": "three_fields_mixed", "input": {"record": {"a": 1, "c": 3}, "fields": ["a", "b", "c"]}, "assertion": {"kind": "equals", "target": {"result": {"a": 1, "b": null, "c": 3}}}, "weight": 1}
+{"id": "single_field_present", "input": {"record": {"only": "yes"}, "fields": ["only"]}, "assertion": {"kind": "equals", "target": {"result": {"only": "yes"}}}, "weight": 1}
+{"id": "duplicate_fields_collapse", "input": {"record": {"a": 1}, "fields": ["a", "a"]}, "assertion": {"kind": "equals", "target": {"result": {"a": 1}}}, "weight": 1}
+{"id": "zero_value_preserved", "input": {"record": {"n": 0}, "fields": ["n"]}, "assertion": {"kind": "jsonpath_equals", "target": {"path": "result.n", "value": 0}}, "weight": 2}
+{"id": "empty_string_preserved", "input": {"record": {"s": ""}, "fields": ["s"]}, "assertion": {"kind": "equals", "target": {"result": {"s": ""}}}, "weight": 1}
+{"id": "float_value_preserved", "input": {"record": {"ratio": 1.5}, "fields": ["ratio"]}, "assertion": {"kind": "jsonpath_equals", "target": {"path": "result.ratio", "value": 1.5}}, "weight": 1}
+{"id": "result_key_present", "input": {"record": {"a": 1}, "fields": ["a"]}, "assertion": {"kind": "contains_keys", "target": ["result"]}, "weight": 1}
+{"id": "valid_json_output", "input": {"record": {"a": 1}, "fields": ["a"]}, "assertion": {"kind": "regex_match", "target": "result"}, "weight": 1}
+{"id": "exit_zero_on_basic", "input": {"record": {"a": 1}, "fields": ["a"]}, "assertion": {"kind": "exit_zero", "target": null}, "weight": 1}
+{"id": "exit_zero_on_empty", "input": {"record": {}, "fields": []}, "assertion": {"kind": "exit_zero", "target": null}, "weight": 2}
+{"id": "long_field_list", "input": {"record": {"a": 1, "b": 2, "c": 3}, "fields": ["a", "b", "c", "d", "e"]}, "assertion": {"kind": "equals", "target": {"result": {"a": 1, "b": 2, "c": 3, "d": null, "e": null}}}, "weight": 1}
+{"id": "single_missing_field", "input": {"record": {"present": 1}, "fields": ["absent"]}, "assertion": {"kind": "equals", "target": {"result": {"absent": null}}}, "weight": 1}

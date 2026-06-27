@@ -1,0 +1,188 @@
+"""Build + serialize + integrity-tag + verify the scorecard (M2 core).
+
+The scorecard is a self-contained, content-addressed claim. ``verify`` reads
+ONLY the scorecard file (INV-11) — never the suite/test source.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+from typing import Any, Dict, List, Optional
+
+from . import __version__
+from .config import Config
+from .errors import IntegrityError
+from .gate import FALSE_FAIL_MAX, KILL_RATE_MIN
+from .hashing import canonical_json, content_hash, leaf_hash, merkle_root
+from .model import (
+    SCHEMA_VERSION,
+    DiscriminationReport,
+    ReleaseDecision,
+    Suite,
+)
+
+
+def _totals(report: DiscriminationReport) -> Dict[str, Any]:
+    return {
+        "references_total": report.references_total,
+        "references_failfree": report.references_failfree,
+        "mutants_total": report.mutants_total,
+        "mutants_killed": report.mutants_killed,
+        "kill_rate": report.kill_rate,
+        "false_fail_rate": report.false_fail_rate,
+    }
+
+
+def _merkle_leaves(body: Dict[str, Any]) -> List[str]:
+    """Leaf hex digests: SubjectResults (refs then mutants) by id, then per_test.
+
+    References are sorted by id, mutants sorted by id, then TestDiscrimination
+    leaves sorted by test_id (TECH_SPEC §3.5).
+    """
+    leaves: List[str] = []
+    for sub in sorted(body["references"], key=lambda s: s["id"]):
+        leaves.append(sub["leaf_hash"])
+    for sub in sorted(body["mutants"], key=lambda s: s["id"]):
+        leaves.append(sub["leaf_hash"])
+    for td in sorted(body["per_test"], key=lambda t: t["test_id"]):
+        leaves.append(leaf_hash(td))
+    return leaves
+
+
+def build(
+    suite: Suite,
+    config: Config,
+    report: DiscriminationReport,
+    decision: ReleaseDecision,
+    wall_time_ms: int,
+) -> Dict[str, Any]:
+    """Assemble the full scorecard dict, including integrity + meta."""
+    suite_hash = content_hash(suite.to_dict())
+    config_hash = content_hash(config.to_dict())
+
+    references = [r.to_dict() for r in sorted(report.references, key=lambda s: s.id)]
+    mutants = [m.to_dict() for m in sorted(report.mutants, key=lambda s: s.id)]
+    per_test = [t.to_dict() for t in sorted(report.per_test, key=lambda t: t.test_id)]
+
+    body: Dict[str, Any] = {
+        "schema_version": SCHEMA_VERSION,
+        "capability_id": suite.capability.id,
+        "suite_hash": suite_hash,
+        "config_hash": config_hash,
+        "references": references,
+        "mutants": mutants,
+        "per_test": per_test,
+        "totals": _totals(report),
+        "decision": decision.decision,
+        "decision_reasons": list(decision.reasons),
+    }
+
+    payload_hash = content_hash(body)
+    root = merkle_root(_merkle_leaves(body))
+
+    scorecard = dict(body)
+    scorecard["integrity"] = {
+        "payload_hash": payload_hash,
+        "merkle_root": root,
+        "algo": "sha256",
+    }
+    scorecard["meta"] = {
+        "wall_time_ms": wall_time_ms,
+        "evalsmith_version": __version__,
+    }
+    return scorecard
+
+
+def _body_without_integrity_and_meta(scorecard: Dict[str, Any]) -> Dict[str, Any]:
+    return {k: v for k, v in scorecard.items() if k not in ("integrity", "meta")}
+
+
+def serialize(scorecard: Dict[str, Any]) -> str:
+    """Canonical JSON serialization of the full scorecard."""
+    return canonical_json(scorecard)
+
+
+def write(scorecard: Dict[str, Any], out_path: str) -> None:
+    """Atomically write the scorecard (write tmp, fsync, rename)."""
+    text = serialize(scorecard)
+    out_dir = os.path.dirname(os.path.abspath(out_path)) or "."
+    os.makedirs(out_dir, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".scorecard_", dir=out_dir)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, out_path)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+
+
+def _recompute_decision(body: Dict[str, Any]) -> str:
+    """Re-derive RELEASED/BLOCKED from totals alone (no suite source)."""
+    totals = body["totals"]
+    kr = totals["kill_rate"]
+    ff = totals["false_fail_rate"]
+    refs = totals["references_total"]
+    muts = totals["mutants_total"]
+    released = (
+        kr >= KILL_RATE_MIN and ff <= FALSE_FAIL_MAX and muts > 0 and refs > 0
+    )
+    return "RELEASED" if released else "BLOCKED"
+
+
+def verify(path: str) -> bool:
+    """Recompute & verify the scorecard. Reads ONLY ``path`` (INV-11).
+
+    Returns True iff payload_hash, merkle_root, every leaf_hash, and the
+    re-derived decision all match the stored values.
+    """
+    if not os.path.isfile(path):
+        raise IntegrityError(f"verify: scorecard not found: {path}")
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            scorecard = json.load(fh)
+    except Exception as exc:
+        raise IntegrityError(f"verify: cannot parse scorecard: {exc}") from exc
+
+    if "integrity" not in scorecard or not isinstance(scorecard["integrity"], dict):
+        return False
+    integrity = scorecard["integrity"]
+    for key in ("payload_hash", "merkle_root", "algo"):
+        if key not in integrity:
+            return False
+    if integrity["algo"] != "sha256":
+        return False
+
+    body = _body_without_integrity_and_meta(scorecard)
+
+    # 1. payload hash
+    if content_hash(body) != integrity["payload_hash"]:
+        return False
+
+    # 2. each subject leaf hash recomputed from its own payload
+    for sub in body.get("references", []) + body.get("mutants", []):
+        recomputed = leaf_hash(
+            {k: v for k, v in sub.items() if k != "leaf_hash"}
+        )
+        if recomputed != sub.get("leaf_hash"):
+            return False
+
+    # 3. merkle root
+    if merkle_root(_merkle_leaves(body)) != integrity["merkle_root"]:
+        return False
+
+    # 4. decision re-derived from totals matches stored decision
+    if _recompute_decision(body) != body.get("decision"):
+        return False
+
+    return True
+
+
+def load(path: str) -> Dict[str, Any]:
+    """Load a scorecard JSON for reporting (no verification)."""
+    with open(path, "r", encoding="utf-8") as fh:
+        return json.load(fh)

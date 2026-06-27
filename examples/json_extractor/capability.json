@@ -1,0 +1,6 @@
+{
+  "id": "json_extractor",
+  "title": "JSON field extractor",
+  "description": "Extract a flat set of whitelisted fields from a noisy JSON record and emit a normalized record; missing fields become null.",
+  "version": "1.0.0"
+}

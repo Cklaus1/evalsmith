@@ -160,6 +160,12 @@ def run_case(
     # exit_zero asserts purely on exit code; other kinds need parsed stdout.
     if case.assertion.kind == "exit_zero":
         return evaluate_assertion(case.assertion, None, inv.exit_code)
+    # Subject protocol (TECH_SPEC §5.1/§5.3): a subject signals success by
+    # exiting 0. A non-zero exit is a crash and MUST fail the case (INV-3) even
+    # if the subject happened to print correct-looking JSON to stdout *before*
+    # crashing — otherwise a broken/crashing subject silently grades green.
+    if inv.crashed:
+        return False
     stdout_json = _load_stdout_json(inv.stdout)
     return evaluate_assertion(case.assertion, stdout_json, inv.exit_code)
 

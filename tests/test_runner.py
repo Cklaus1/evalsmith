@@ -88,6 +88,27 @@ def test_crash_is_fail(tmp_path):
     assert res.per_test_pass["t"] is False
 
 
+def test_crash_after_correct_output_is_fail(tmp_path):
+    """INV-3 / §5.1: a subject that prints correct JSON then exits non-zero is a
+    crash and MUST fail — otherwise a broken/crashing subject silently survives.
+    """
+    body = (
+        "import json,sys\n"
+        "d=json.loads(sys.stdin.readline())\n"
+        'print(json.dumps({"result": d["fields"]}))\n'
+        "sys.stdout.flush()\n"
+        "sys.exit(1)  # crash AFTER emitting correct output\n"
+    )
+    subj = _make_subject(tmp_path, "crashgood.py", body, kind="mutant")
+    case = TestCase(
+        "t", {"fields": [1, 2]}, Assertion("equals", {"result": [1, 2]})
+    )
+    res = runner.run_suite(_suite(case), subj)
+    assert res.per_test_pass["t"] is False
+    assert res.observed == "fail_some"
+    assert res.killed is True  # the mutant is correctly killed
+
+
 def test_timeout_is_fail(tmp_path):
     subj = _make_subject(tmp_path, "slow.py", "import time\ntime.sleep(5)\n")
     case = TestCase("t", {}, Assertion("exit_zero", None))

@@ -35,6 +35,31 @@ def _totals(report: DiscriminationReport) -> Dict[str, Any]:
     }
 
 
+def _coverage(report: DiscriminationReport) -> Dict[str, Any]:
+    """Statistical-honesty block: bound the kill-rate as a POINT ESTIMATE.
+
+    The kill-rate is computed over a FIXED finite mutant bank, so ">=95%" is a
+    point estimate at resolution ``1/N`` — not a confidence interval, and not a
+    claim about failure modes outside the planted bank. We surface ``bank_size``
+    (N) and ``granularity`` (1/N, the smallest kill-rate step one mutant moves)
+    so a consumer reads the number with its true precision. These fields live in
+    the hashed body (see ``build``) so they are bound by ``payload_hash`` /
+    ``merkle_root`` and cannot be stripped or forged (INV-1).
+    """
+    n = report.mutants_total
+    granularity = round(1.0 / n, 6) if n > 0 else 0.0
+    return {
+        "bank_size": n,
+        "granularity": granularity,
+        "basis": (
+            f"kill_rate is a POINT ESTIMATE over a fixed planted-mutant bank of "
+            f"size N={n} (resolution 1/N={granularity:.6f}), NOT a statistical "
+            f"confidence interval; failure-mode coverage is bounded by the "
+            f"planted mutants and says nothing about unplanted failure modes."
+        ),
+    }
+
+
 def _merkle_leaves(body: Dict[str, Any]) -> List[str]:
     """Leaf hex digests: SubjectResults (refs then mutants) by id, then per_test.
 
@@ -75,6 +100,7 @@ def build(
         "mutants": mutants,
         "per_test": per_test,
         "totals": _totals(report),
+        "coverage": _coverage(report),
         "decision": decision.decision,
         "decision_reasons": list(decision.reasons),
     }
@@ -134,6 +160,23 @@ def _recompute_decision(body: Dict[str, Any]) -> str:
     return "RELEASED" if released else "BLOCKED"
 
 
+def _coverage_consistent(body: Dict[str, Any]) -> bool:
+    """Re-derive the coverage block from totals (no suite source).
+
+    ``bank_size`` MUST equal ``mutants_total`` and ``granularity`` MUST equal
+    ``1/bank_size`` (6-dp). This catches a coverage block recomputed against
+    forged totals — the same self-consistency guard the decision gets.
+    """
+    coverage = body.get("coverage")
+    if not isinstance(coverage, dict):
+        return False
+    n = body.get("totals", {}).get("mutants_total")
+    if coverage.get("bank_size") != n or not isinstance(n, int):
+        return False
+    expected_gran = round(1.0 / n, 6) if n > 0 else 0.0
+    return coverage.get("granularity") == expected_gran
+
+
 def verify(path: str) -> bool:
     """Recompute & verify the scorecard. Reads ONLY ``path`` (INV-11).
 
@@ -177,6 +220,10 @@ def verify(path: str) -> bool:
 
     # 4. decision re-derived from totals matches stored decision
     if _recompute_decision(body) != body.get("decision"):
+        return False
+
+    # 5. coverage block self-consistent with totals (bank_size, granularity)
+    if not _coverage_consistent(body):
         return False
 
     return True

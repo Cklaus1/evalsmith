@@ -69,3 +69,31 @@ def test_verify_round_trip(tmp_path, example_root):
     out = str(tmp_path / "sc.json")
     _score(example_root, out)
     assert scorecard.verify(out) is True
+
+
+def test_coverage_block_present_and_correct(tmp_path, example_root):
+    """The coverage block carries an honest, correct point-estimate basis."""
+    out = str(tmp_path / "sc.json")
+    card = _score(example_root, out)
+    cov = card["coverage"]
+    n = card["totals"]["mutants_total"]
+    assert cov["bank_size"] == n
+    assert n > 0
+    # granularity is exactly 1/N (the kill-rate resolution).
+    assert cov["granularity"] == round(1.0 / n, 6)
+    # basis names the bank size and disclaims a confidence interval.
+    assert str(n) in cov["basis"]
+    assert "POINT ESTIMATE" in cov["basis"]
+    assert "confidence interval" in cov["basis"]
+
+
+def test_coverage_block_is_hashed(tmp_path, example_root):
+    """Coverage lives inside the payload-hashed body (not in meta/integrity)."""
+    out = str(tmp_path / "sc.json")
+    card = _score(example_root, out)
+    assert "coverage" in card
+    assert "coverage" not in card["meta"]
+    assert "coverage" not in card["integrity"]
+    body = {k: v for k, v in card.items() if k not in ("integrity", "meta")}
+    assert "coverage" in body
+    assert hashing.content_hash(body) == card["integrity"]["payload_hash"]

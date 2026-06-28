@@ -32,6 +32,12 @@ class LoaderError(EvalsmithError):
     exit_code = 2
 
 
+class AuthorError(EvalsmithError):
+    """Capability spec is malformed or the auto-authoring heuristic failed."""
+
+    exit_code = 2
+
+
 class IntakeError(EvalsmithError):
     """Incident report is malformed, untrustworthy, or cannot be turned into a
     valid planted-mutant control (escaped-bug flywheel, milestone 3)."""

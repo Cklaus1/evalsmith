@@ -15,7 +15,7 @@ import sys
 import time
 from typing import List, Optional
 
-from . import __version__, config, gate, intake, loader, metaeval, scorecard
+from . import __version__, author as _author_mod, config, gate, intake, loader, metaeval, scorecard
 from .errors import EvalsmithError
 
 
@@ -52,6 +52,14 @@ def _build_parser() -> argparse.ArgumentParser:
     p_intake.add_argument("--incident", required=True, help="path to incident JSON file")
     p_intake.add_argument("--root", required=True, help="example root dir (contains mutants/)")
     p_intake.add_argument("--json", action="store_true", dest="as_json")
+
+    p_author = sub.add_parser(
+        "author",
+        help="auto-author a runnable suite directory from a capability spec",
+    )
+    p_author.add_argument("--capability", required=True, help="path to capability spec JSON")
+    p_author.add_argument("--out", required=True, help="output suite directory to create")
+    p_author.add_argument("--json", action="store_true", dest="as_json")
 
     return parser
 
@@ -213,7 +221,23 @@ def _cmd_intake(args) -> int:
     return 0
 
 
+def _cmd_author(args) -> int:
+    _author_mod.author_suite(args.capability, args.out)
+    if args.as_json:
+        print(
+            json.dumps(
+                {"status": "ok", "out": args.out},
+                sort_keys=True,
+                separators=(",", ":"),
+            )
+        )
+    else:
+        print(f"author: suite written to {args.out}")
+    return 0
+
+
 _DISPATCH = {
+    "author": _cmd_author,
     "build": _cmd_build,
     "score": _cmd_score,
     "verify": _cmd_verify,

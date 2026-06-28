@@ -16,7 +16,9 @@ import time
 from typing import List, Optional
 
 from . import __version__, author as _author_mod, config, gate, intake, loader, metaeval, scorecard
+from .adapter import get_adapter
 from .errors import EvalsmithError
+from .runner_model import DEFAULT_PROMPT_TEMPLATE, run_suite_against_adapter
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -60,6 +62,26 @@ def _build_parser() -> argparse.ArgumentParser:
     p_author.add_argument("--capability", required=True, help="path to capability spec JSON")
     p_author.add_argument("--out", required=True, help="output suite directory to create")
     p_author.add_argument("--json", action="store_true", dest="as_json")
+
+    p_run = sub.add_parser(
+        "run",
+        help="run a suite against a model endpoint via a uniform adapter (M5)",
+    )
+    p_run.add_argument("--suite", required=True, help="example root dir (contains evalsmith.toml)")
+    p_run.add_argument("--adapter", required=True, help="adapter name (e.g. 'mock')")
+    p_run.add_argument(
+        "--model-version",
+        default="unknown@0.0.0",
+        help="opaque model version string pinned into the scorecard",
+    )
+    p_run.add_argument("--seed", type=int, default=0, help="determinism seed")
+    p_run.add_argument(
+        "--prompt-template",
+        default=DEFAULT_PROMPT_TEMPLATE,
+        help="prompt template with {input} placeholder",
+    )
+    p_run.add_argument("--out", default="run_scorecard.json")
+    p_run.add_argument("--json", action="store_true", dest="as_json")
 
     return parser
 
@@ -236,9 +258,50 @@ def _cmd_author(args) -> int:
     return 0
 
 
+def _cmd_run(args) -> int:
+    """Run a suite against a model adapter, emitting a reproducible run scorecard."""
+    adapter = get_adapter(args.adapter)
+    cfg = config.load(args.suite)
+    suite, _refs, _mutants = loader.load_all(cfg)
+
+    card = run_suite_against_adapter(
+        suite,
+        adapter,
+        model_version=args.model_version,
+        seed=args.seed,
+        prompt_template=args.prompt_template,
+    )
+    scorecard.write(card, args.out)
+
+    if args.as_json:
+        print(
+            json.dumps(
+                {
+                    "decision": card["decision"],
+                    "totals": card["totals"],
+                    "adapter": card["adapter"],
+                    "model_version": card["model_version"],
+                    "out": args.out,
+                },
+                sort_keys=True,
+                separators=(",", ":"),
+            )
+        )
+    else:
+        t = card["totals"]
+        print(
+            f"run: {t['passed']}/{t['total']} tests passed "
+            f"(pass_rate={t['pass_rate']:.6f}) | decision: {card['decision']}"
+        )
+        print(f"adapter: {card['adapter']}  model: {card['model_version']}  seed: {card['seed']}")
+        print(f"run scorecard written: {args.out}")
+    return 0
+
+
 _DISPATCH = {
     "author": _cmd_author,
     "build": _cmd_build,
+    "run": _cmd_run,
     "score": _cmd_score,
     "verify": _cmd_verify,
     "report": _cmd_report,

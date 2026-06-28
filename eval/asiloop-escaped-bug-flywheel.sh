@@ -2,8 +2,10 @@
 # asiloop acceptance gate — Escaped-bug-to-control flywheel intake (milestone 3, v1 / post-MVP)
 # done when: one command (`evalsmith intake --incident <incident> --root <example>`) turns a
 # reported escaped bug into a NEW planted-mutant control in the example bank that (a) grows the
-# bank, (b) carries incident attribution, and (c) the meta-eval re-verifies the suite still
-# reaches RELEASED. Fail-closed: the feature is absent today, so this gate is RED until built.
+# bank, (b) carries incident attribution, (c) the meta-eval re-verifies the suite still reaches
+# RELEASED, and (d) the newly-authored control is provably KILLED by the suite — not a survivor
+# riding under the kill-rate threshold (a survivor means the flywheel learned to catch nothing).
+# Fail-closed: the feature is absent today, so this gate is RED until built.
 # (pinned via verify_pin: the loop must not weaken this gate)
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 2
@@ -106,23 +108,37 @@ assert attributed, f"incident id {incident_id!r} not credited on any new/changed
 print("new controls:", new_files)
 PYEOF
 
-# 4. Re-verify: the meta-eval still RELEASES the suite with the grown bank.
+# 4. Re-verify: the meta-eval still RELEASES the suite with the grown bank AND the
+#    newly-authored control is among the KILLED mutants (the flywheel actually learned).
 PYTHONHASHSEED=0 "$PY" -m evalsmith.cli score --root "$EXAMPLE" --out "$SC" >/dev/null 2>&1
 RC=$?
 [ "$RC" -eq 0 ] || fail "score did not RELEASE after intake (exit $RC)"
 [ -f "$SC" ] || fail "scorecard not written after intake"
 
-PYTHONHASHSEED=0 "$PY" - "$SC" "$BEFORE" <<'PYEOF' || fail "post-intake scorecard thresholds not met / bank did not grow"
-import json, sys
+PYTHONHASHSEED=0 "$PY" - "$SC" "$BEFORE" "$EXAMPLE" "$SRC_EXAMPLE" <<'PYEOF' || fail "post-intake thresholds not met OR the new control survived (flywheel caught nothing)"
+import json, os, sys
 sc = json.load(open(sys.argv[1]))
 before = int(sys.argv[2])
+work_ex, src_ex = sys.argv[3], sys.argv[4]
 t = sc["totals"]
 assert sc["decision"] == "RELEASED", f"decision={sc['decision']}"
 assert t["kill_rate"] >= 0.95, f"kill_rate={t['kill_rate']}"
 assert t["false_fail_rate"] == 0.0, f"false_fail_rate={t['false_fail_rate']}"
 assert t["mutants_total"] > before, f"mutants_total={t['mutants_total']} not > {before}"
+# HARDENED (review found a hollow-control hole): the newly-authored control(s) must be
+# KILLED by the suite, not merely present. A new control that SURVIVES still clears the
+# >=95% bar on the grown bank (e.g. 20/21=0.952) while the suite learned to catch nothing.
+new_stems = {f[:-3] for f in (set(os.listdir(os.path.join(work_ex, "mutants")))
+                              - set(os.listdir(os.path.join(src_ex, "mutants"))))
+             if f.endswith(".py")}
+assert new_stems, "no new mutant control vs the shipped bank"
+killed = {m["id"]: m.get("killed") for m in sc["mutants"]}
+for stem in sorted(new_stems):
+    assert stem in killed, f"new control {stem!r} not scored in the bank"
+    assert killed[stem] is True, f"new control {stem!r} SURVIVED — flywheel caught nothing"
+print("new controls killed:", sorted(new_stems))
 PYEOF
 
 echo "PASS: Escaped-bug-to-control flywheel intake"
-echo "  bank grew $BEFORE -> $AFTER, new control credited to $INCIDENT_ID, suite re-verified RELEASED"
+echo "  bank grew $BEFORE -> $AFTER, new control credited to $INCIDENT_ID, KILLED, suite re-verified RELEASED"
 exit 0

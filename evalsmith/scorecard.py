@@ -177,11 +177,58 @@ def _coverage_consistent(body: Dict[str, Any]) -> bool:
     return coverage.get("granularity") == expected_gran
 
 
+def _verify_run(body: Dict[str, Any], integrity: Dict[str, Any]) -> bool:
+    """Verify a model-agnostic *run* scorecard (schema ``evalsmith/run/*``).
+
+    Run scorecards have no references/mutants — only ``per_test`` leaves and a
+    PASSED/FAILED decision derivable from ``totals``. This is the trust mechanism
+    two independent parties use to agree on a re-run (TECH_SPEC M5): it reads ONLY
+    the scorecard (INV-11) and fails closed on any tamper.
+    """
+    # 1. payload hash over the body
+    if content_hash(body) != integrity["payload_hash"]:
+        return False
+
+    # 2. each per_test leaf hash recomputed from its own payload
+    per_test = body.get("per_test")
+    if not isinstance(per_test, list):
+        return False
+    for entry in per_test:
+        if not isinstance(entry, dict) or "leaf_hash" not in entry:
+            return False
+        recomputed = leaf_hash({k: v for k, v in entry.items() if k != "leaf_hash"})
+        if recomputed != entry.get("leaf_hash"):
+            return False
+
+    # 3. merkle root over per_test leaves, ordered by test_id
+    leaves = [e["leaf_hash"] for e in sorted(per_test, key=lambda t: t["test_id"])]
+    if merkle_root(leaves) != integrity["merkle_root"]:
+        return False
+
+    # 4. decision re-derived from totals (PASSED iff every test passed)
+    totals = body.get("totals")
+    if not isinstance(totals, dict):
+        return False
+    total = totals.get("total")
+    passed = totals.get("passed")
+    if not isinstance(total, int) or not isinstance(passed, int):
+        return False
+    if passed != sum(1 for e in per_test if e.get("passed") is True):
+        return False
+    expected_decision = "PASSED" if (total > 0 and passed == total) else "FAILED"
+    if expected_decision != body.get("decision"):
+        return False
+
+    return True
+
+
 def verify(path: str) -> bool:
     """Recompute & verify the scorecard. Reads ONLY ``path`` (INV-11).
 
     Returns True iff payload_hash, merkle_root, every leaf_hash, and the
-    re-derived decision all match the stored values.
+    re-derived decision all match the stored values. Handles both the meta-eval
+    scorecard (``evalsmith/1``) and the model-agnostic *run* scorecard
+    (``evalsmith/run/*``, milestone 5).
     """
     if not os.path.isfile(path):
         raise IntegrityError(f"verify: scorecard not found: {path}")
@@ -191,6 +238,8 @@ def verify(path: str) -> bool:
     except Exception as exc:
         raise IntegrityError(f"verify: cannot parse scorecard: {exc}") from exc
 
+    if not isinstance(scorecard, dict):
+        return False
     if "integrity" not in scorecard or not isinstance(scorecard["integrity"], dict):
         return False
     integrity = scorecard["integrity"]
@@ -201,6 +250,11 @@ def verify(path: str) -> bool:
         return False
 
     body = _body_without_integrity_and_meta(scorecard)
+
+    # Route on schema: run scorecards have a distinct, simpler structure.
+    schema = body.get("schema_version", "")
+    if isinstance(schema, str) and schema.startswith("evalsmith/run/"):
+        return _verify_run(body, integrity)
 
     # 1. payload hash
     if content_hash(body) != integrity["payload_hash"]:

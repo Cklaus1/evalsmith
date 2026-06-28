@@ -34,6 +34,12 @@ def author_suite(spec_path: str, out_dir: str) -> None:
 
     pattern = _detect_field_extraction_pattern(behaviors)
     cases = _make_cases(behaviors)
+    # For the field-extraction pattern, append synthetic edge cases that are
+    # guaranteed to exercise every generated mutant's defect (missing-field and
+    # non-whitelisted-field), so the authored suite discriminates regardless of
+    # whether the spec's own examples happened to cover those edges.
+    if pattern:
+        cases.extend(_pattern_edge_cases(pattern))
     refs = _make_references(pattern, behaviors)
     mutants = _make_mutants(pattern, behaviors)
 
@@ -42,12 +48,68 @@ def author_suite(spec_path: str, out_dir: str) -> None:
     if not mutants:
         raise AuthorError("author: could not generate any mutant implementations")
 
+    # Fail closed if out_dir already holds suite artifacts: appending into a stale
+    # suite dir would mix references/mutants from a different spec and silently
+    # corrupt the scored result.
+    pre_existed = os.path.isdir(out_dir)
+    if pre_existed and _has_suite_artifacts(out_dir):
+        raise AuthorError(
+            f"author: refusing to overwrite existing suite artifacts in '{out_dir}'"
+        )
+
     os.makedirs(out_dir, exist_ok=True)
     _write_toml(out_dir)
     _write_capability(out_dir, spec)
     _write_cases(out_dir, cases)
     _write_refs(out_dir, refs)
     _write_mutants(out_dir, mutants)
+
+    # Self-verify: the author's contract is to emit a suite that REACHES RELEASED.
+    # Score the generated suite through the real pipeline; if it would not release,
+    # fail closed (exit 2) and leave no half-baked artifact behind — never claim
+    # success on a suite that score would block.
+    try:
+        _self_verify(out_dir)
+    except AuthorError:
+        if not pre_existed:
+            import shutil
+            shutil.rmtree(out_dir, ignore_errors=True)
+        raise
+
+
+def _has_suite_artifacts(out_dir: str) -> bool:
+    return os.path.exists(os.path.join(out_dir, "evalsmith.toml")) or os.path.isdir(
+        os.path.join(out_dir, "suite")
+    )
+
+
+def _self_verify(out_dir: str) -> None:
+    """Load + meta-eval + gate the generated suite in-process; raise AuthorError
+    unless it reaches RELEASED. Reuses the real pipeline so the author's claim of
+    'authored a releasable suite' is grounded in the same logic ``score`` runs."""
+    from . import config as _config, gate as _gate, loader as _loader, metaeval as _metaeval
+
+    try:
+        cfg = _config.load(out_dir)
+        suite, references, mutants = _loader.load_all(cfg)
+        report = _metaeval.run(
+            suite, references, mutants, timeout_s=cfg.timeout_s
+        )
+        decision = _gate.decide(report, cfg)
+    except Exception as exc:  # any pipeline error means the suite is not runnable
+        raise AuthorError(
+            f"author: self-verification of generated suite failed: {exc}"
+        ) from exc
+
+    if decision.decision != "RELEASED":
+        surviving = ", ".join(report.surviving_mutants) or "none"
+        raise AuthorError(
+            "author: generated suite does not reach RELEASED "
+            f"(kill_rate={report.kill_rate}, "
+            f"false_fail_rate={report.false_fail_rate}; "
+            f"surviving mutants: {surviving}) — capability spec is too thin to "
+            "discriminate; provide richer example behaviors"
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -64,6 +126,19 @@ def _validate_spec(spec: Any) -> None:
     import re as _re
     if not _re.match(r"^[a-z0-9_]+$", spec["id"]):
         raise AuthorError(f"author: spec id '{spec['id']}' is not a valid slug")
+
+    behaviors = spec.get("behaviors")
+    if behaviors is not None:
+        if not isinstance(behaviors, list):
+            raise AuthorError("author: spec 'behaviors' must be a list")
+        for i, beh in enumerate(behaviors, start=1):
+            if not isinstance(beh, dict):
+                raise AuthorError(f"author: behavior #{i} must be a JSON object")
+            for k in ("example_input", "example_output"):
+                if k not in beh:
+                    raise AuthorError(
+                        f"author: behavior #{i} missing required '{k}'"
+                    )
 
 
 # ---------------------------------------------------------------------------
@@ -144,6 +219,32 @@ def _make_cases(behaviors: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
             }
         )
     return cases
+
+
+def _pattern_edge_cases(pattern: Tuple[str, str, str]) -> List[Dict[str, Any]]:
+    """Synthetic edge cases that pin the field-extraction contract: a missing
+    selector field must become null (not dropped, not a wrong default), and a
+    non-whitelisted source field must be excluded. These guarantee every
+    generated mutant is killed even if the spec's own examples don't cover the
+    edges. Both pass any correct reference, so false-fail stays 0."""
+    sk, sel, rk = pattern
+    return [
+        {
+            "id": "tc_edge_missing_field_becomes_null",
+            "input": {sk: {}, sel: ["__absent_field__"]},
+            "assertion": {
+                "kind": "equals",
+                "target": {rk: {"__absent_field__": None}},
+            },
+            "weight": 1,
+        },
+        {
+            "id": "tc_edge_non_whitelisted_excluded",
+            "input": {sk: {"__keep__": 1, "__drop__": 2}, sel: ["__keep__"]},
+            "assertion": {"kind": "equals", "target": {rk: {"__keep__": 1}}},
+            "weight": 1,
+        },
+    ]
 
 
 # ---------------------------------------------------------------------------

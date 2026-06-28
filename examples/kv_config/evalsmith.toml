@@ -1,0 +1,14 @@
+[suite]
+capability   = "capability.json"
+cases        = "suite/cases.jsonl"
+
+[subjects]
+references_dir = "references"
+mutants_dir    = "mutants"
+
+[run]
+timeout_s    = 10
+
+[gate]
+kill_rate_min   = 0.95     # may be raised, never lowered below 0.95 (INV-4)
+false_fail_max  = 0.0

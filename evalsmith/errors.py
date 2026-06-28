@@ -32,6 +32,13 @@ class LoaderError(EvalsmithError):
     exit_code = 2
 
 
+class IntakeError(EvalsmithError):
+    """Incident report is malformed, untrustworthy, or cannot be turned into a
+    valid planted-mutant control (escaped-bug flywheel, milestone 3)."""
+
+    exit_code = 2
+
+
 class IntegrityError(EvalsmithError):
     """Scorecard integrity could not be verified."""
 

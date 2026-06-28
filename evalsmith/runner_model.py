@@ -39,14 +39,29 @@ def _format_prompt(template: str, test_input: Any) -> str:
     return template.replace("{input}", canonical_json(test_input))
 
 
-def _run_test(
-    adapter: Adapter,
-    prompt: str,
-    seed: int,
-    assertion: Any,
-) -> bool:
-    """Call the adapter, parse output, evaluate assertion. Returns True on pass."""
-    raw = adapter.invoke(prompt, seed)
+def _invoke(adapter: Adapter, prompt: str, seed: int) -> Any:
+    """Call the adapter; return the raw string output, or ``None`` if broken.
+
+    Mirrors the local-subject runner's INV-3 contract (TECH_SPEC §4.1/§10): a
+    broken model — one whose adapter raises (endpoint down, timeout, quota) or
+    returns a non-string — yields ``None`` so the case fails, never aborts. A
+    model that cannot answer is exactly the red signal an eval exists to surface.
+    """
+    try:
+        raw = adapter.invoke(prompt, seed)
+    except Exception:
+        return None
+    if not isinstance(raw, str):
+        # The Adapter contract is invoke(...) -> str; anything else is a broken
+        # adapter response and fails closed rather than crashing assertion eval.
+        return None
+    return raw
+
+
+def _grade(assertion: Any, raw: Any) -> bool:
+    """Evaluate *assertion* against raw adapter output (``None`` => fail)."""
+    if raw is None:
+        return False
     # Parse JSON output if possible; fall back to treating it as a bare string.
     try:
         parsed = json.loads(raw)
@@ -54,6 +69,16 @@ def _run_test(
         parsed = raw
     # Reuse the existing closed-enum assertion engine (no exec/eval, INV-2).
     return evaluate_assertion(assertion, parsed, exit_code=0)
+
+
+def _run_test(
+    adapter: Adapter,
+    prompt: str,
+    seed: int,
+    assertion: Any,
+) -> bool:
+    """Call the adapter, parse output, evaluate assertion. Returns True on pass."""
+    return _grade(assertion, _invoke(adapter, prompt, seed))
 
 
 def run_suite_against_adapter(
@@ -86,11 +111,20 @@ def run_suite_against_adapter(
     per_test: List[Dict[str, Any]] = []
     for tc in sorted(suite.cases, key=lambda c: c.id):
         prompt = _format_prompt(prompt_template, tc.input)
-        passed = _run_test(adapter, prompt, seed, tc.assertion)
+        raw = _invoke(adapter, prompt, seed)
+        passed = _grade(tc.assertion, raw)
         entry: Dict[str, Any] = {
             "test_id": tc.id,
             "passed": passed,
             "prompt": prompt,
+            # Bind the ACTUAL model response into the hashed verdict. Without this
+            # the scorecard records only pass/fail, so a model whose output drifts
+            # without flipping pass/fail would still hash identically — making the
+            # "reproducible record of a model run" claim hollow. ``content_hash``
+            # of the raw string (or of ``None`` when the model gave no usable
+            # output) makes two parties' agreement bind what the model said, not
+            # merely the derived verdict.
+            "output_hash": content_hash(raw),
         }
         entry["leaf_hash"] = leaf_hash({k: v for k, v in entry.items() if k != "leaf_hash"})
         per_test.append(entry)

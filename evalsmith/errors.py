@@ -45,6 +45,13 @@ class IntakeError(EvalsmithError):
     exit_code = 2
 
 
+class AdapterError(EvalsmithError):
+    """An adapter name cannot be resolved, or the requested adapter is unusable
+    (model-agnostic runner, milestone 5). A bad --adapter is a usage error."""
+
+    exit_code = 2
+
+
 class IntegrityError(EvalsmithError):
     """Scorecard integrity could not be verified."""
 

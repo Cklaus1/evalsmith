@@ -26,6 +26,8 @@ import hashlib
 import json
 from typing import Dict, Protocol, runtime_checkable
 
+from .errors import AdapterError
+
 
 @runtime_checkable
 class Adapter(Protocol):
@@ -73,9 +75,14 @@ class MockAdapter:
 
 
 def get_adapter(name: str) -> Adapter:
-    """Resolve an adapter by registry name.  Raises ``ValueError`` for unknowns."""
+    """Resolve an adapter by registry name.
+
+    Raises ``AdapterError`` (a usage error, exit code 2 — TECH_SPEC §6.3) for an
+    unknown name, so a typo in ``--adapter`` fails closed as a usage error rather
+    than surfacing as an opaque internal error (exit 3).
+    """
     if name not in ADAPTERS:
-        raise ValueError(
+        raise AdapterError(
             f"unknown adapter: {name!r}. Known adapters: {sorted(ADAPTERS)}"
         )
     return ADAPTERS[name]()

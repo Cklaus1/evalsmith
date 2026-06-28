@@ -83,7 +83,7 @@ def _slug(text: str) -> str:
 # --------------------------------------------------------------------------- #
 
 
-def synthesize_mutant(incident: dict, ordinal: int) -> str:
+def synthesize_mutant(incident: dict) -> str:
     """Synthesize planted-mutant source from an incident report.
 
     Supports the 'dropped whitelisted field' pattern: the observed (degraded)
@@ -247,7 +247,7 @@ def run(incident_path: str, root: str) -> IntakeResult:
     bank_before = len([f for f in os.listdir(mutants_dir) if f.endswith(".py")])
     ordinal = _next_ordinal(sorted(os.listdir(mutants_dir)))
 
-    mutant_src = synthesize_mutant(incident, ordinal)
+    mutant_src = synthesize_mutant(incident)
 
     slug = _slug(incident["title"]) or _slug(incident_id) or "control"
     filename = f"m{ordinal:03d}_{slug}"[:60] + ".py"

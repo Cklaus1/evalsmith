@@ -15,8 +15,10 @@ import sys
 import time
 from typing import List, Optional
 
-from . import __version__, config, gate, loader, metaeval, scorecard
+from . import __version__, author as _author_mod, config, gate, intake, loader, metaeval, scorecard
+from .adapter import get_adapter
 from .errors import EvalsmithError
+from .runner_model import DEFAULT_PROMPT_TEMPLATE, run_suite_against_adapter
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -44,6 +46,42 @@ def _build_parser() -> argparse.ArgumentParser:
     p_report = sub.add_parser("report", help="pretty-print kill-rate + discrimination table")
     p_report.add_argument("--scorecard", required=True)
     p_report.add_argument("--json", action="store_true", dest="as_json")
+
+    p_intake = sub.add_parser(
+        "intake",
+        help="convert an escaped-bug incident report into a new planted-mutant control",
+    )
+    p_intake.add_argument("--incident", required=True, help="path to incident JSON file")
+    p_intake.add_argument("--root", required=True, help="example root dir (contains mutants/)")
+    p_intake.add_argument("--json", action="store_true", dest="as_json")
+
+    p_author = sub.add_parser(
+        "author",
+        help="auto-author a runnable suite directory from a capability spec",
+    )
+    p_author.add_argument("--capability", required=True, help="path to capability spec JSON")
+    p_author.add_argument("--out", required=True, help="output suite directory to create")
+    p_author.add_argument("--json", action="store_true", dest="as_json")
+
+    p_run = sub.add_parser(
+        "run",
+        help="run a suite against a model endpoint via a uniform adapter (M5)",
+    )
+    p_run.add_argument("--suite", required=True, help="example root dir (contains evalsmith.toml)")
+    p_run.add_argument("--adapter", required=True, help="adapter name (e.g. 'mock')")
+    p_run.add_argument(
+        "--model-version",
+        default="unknown@0.0.0",
+        help="opaque model version string pinned into the scorecard",
+    )
+    p_run.add_argument("--seed", type=int, default=0, help="determinism seed")
+    p_run.add_argument(
+        "--prompt-template",
+        default=DEFAULT_PROMPT_TEMPLATE,
+        help="prompt template with {input} placeholder",
+    )
+    p_run.add_argument("--out", default="run_scorecard.json")
+    p_run.add_argument("--json", action="store_true", dest="as_json")
 
     return parser
 
@@ -176,11 +214,98 @@ def _cmd_report(args) -> int:
     return 0
 
 
+def _cmd_intake(args) -> int:
+    """Convert a reported escaped-bug incident into a new planted-mutant control
+    plus a regression test (escaped-bug flywheel, milestone 3). Business logic
+    lives in ``intake.py``; this only formats output and maps errors to codes."""
+    result = intake.run(args.incident, args.root)
+    if args.as_json:
+        print(
+            json.dumps(
+                {
+                    "incident_id": result.incident_id,
+                    "mutant_file": result.mutant_file,
+                    "mutant_id": result.mutant_id,
+                    "regression_test_id": result.regression_test_id,
+                    "bank_size_before": result.bank_size_before,
+                    "bank_size_after": result.bank_size_after,
+                },
+                sort_keys=True,
+                separators=(",", ":"),
+            )
+        )
+    else:
+        print(
+            f"intake: wrote {result.mutant_file} + regression test "
+            f"{result.regression_test_id} (credited to incident {result.incident_id!r})"
+        )
+        print(f"  mutant bank grew {result.bank_size_before} -> {result.bank_size_after}")
+    return 0
+
+
+def _cmd_author(args) -> int:
+    _author_mod.author_suite(args.capability, args.out)
+    if args.as_json:
+        print(
+            json.dumps(
+                {"status": "ok", "out": args.out},
+                sort_keys=True,
+                separators=(",", ":"),
+            )
+        )
+    else:
+        print(f"author: suite written to {args.out}")
+    return 0
+
+
+def _cmd_run(args) -> int:
+    """Run a suite against a model adapter, emitting a reproducible run scorecard."""
+    adapter = get_adapter(args.adapter)
+    cfg = config.load(args.suite)
+    suite, _refs, _mutants = loader.load_all(cfg)
+
+    card = run_suite_against_adapter(
+        suite,
+        adapter,
+        model_version=args.model_version,
+        seed=args.seed,
+        prompt_template=args.prompt_template,
+    )
+    scorecard.write(card, args.out)
+
+    if args.as_json:
+        print(
+            json.dumps(
+                {
+                    "decision": card["decision"],
+                    "totals": card["totals"],
+                    "adapter": card["adapter"],
+                    "model_version": card["model_version"],
+                    "out": args.out,
+                },
+                sort_keys=True,
+                separators=(",", ":"),
+            )
+        )
+    else:
+        t = card["totals"]
+        print(
+            f"run: {t['passed']}/{t['total']} tests passed "
+            f"(pass_rate={t['pass_rate']:.6f}) | decision: {card['decision']}"
+        )
+        print(f"adapter: {card['adapter']}  model: {card['model_version']}  seed: {card['seed']}")
+        print(f"run scorecard written: {args.out}")
+    return 0
+
+
 _DISPATCH = {
+    "author": _cmd_author,
     "build": _cmd_build,
+    "run": _cmd_run,
     "score": _cmd_score,
     "verify": _cmd_verify,
     "report": _cmd_report,
+    "intake": _cmd_intake,
 }
 
 

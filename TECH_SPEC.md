@@ -177,6 +177,10 @@ Scorecard:
     mutants_killed: int
     kill_rate: float               # mutants_killed / mutants_total, 6-dp rounded
     false_fail_rate: float         # (references_total - references_failfree)/references_total
+  coverage:                        # statistical-honesty block (HASHED — bound by integrity)
+    bank_size: int                 # N = planted mutants assessed (== mutants_total)
+    granularity: float             # 1/N, 6-dp — kill-rate resolution (one mutant flipping)
+    basis: str                     # point-estimate disclaimer (not a confidence interval)
   decision: enum {"RELEASED","BLOCKED"}
   decision_reasons: [str]
   integrity:                       # see §3.5 — OUTSIDE the hashed body? NO: integrity covers body
@@ -227,7 +231,7 @@ Thresholds are constants (`KILL_RATE_MIN = 0.95`, `FALSE_FAIL_MAX = 0.0`) overri
 
 ### 4.4 Scorecard build + verify (`scorecard.build(...)`, `scorecard.verify(path) -> bool`)
 - `build`: assemble §3.4 structure, compute leaf hashes, merkle root, payload hash, write `scorecard.json` atomically (write tmp, fsync, rename).
-- `verify`: load JSON; recompute `payload_hash` over body-minus-integrity-minus-meta and `merkle_root` over leaves; compare to stored; also recompute each leaf and re-derive `decision` from `totals` via the gate and confirm it matches the stored `decision`. Returns True only if ALL match. Verification reads ONLY the scorecard file — never the suite/test source (B2).
+- `verify`: load JSON; recompute `payload_hash` over body-minus-integrity-minus-meta and `merkle_root` over leaves; compare to stored; also recompute each leaf, re-derive `decision` from `totals` via the gate, and re-derive the `coverage` block (`bank_size == mutants_total`, `granularity == 1/bank_size`) and confirm both match the stored values. Returns True only if ALL match. Verification reads ONLY the scorecard file — never the suite/test source (B2).
 
 ---
 

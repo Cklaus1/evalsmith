@@ -1,0 +1,6 @@
+{
+  "id": "kv_config",
+  "title": "key=value config parser",
+  "description": "Parse a raw multi-line key=value config blob into a flat object: trim whitespace, strip #-comments and blank lines, coerce scalar values (bool/int/float/string), and let the last assignment of a duplicate key win.",
+  "version": "1.0.0"
+}

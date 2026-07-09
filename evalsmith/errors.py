@@ -32,6 +32,26 @@ class LoaderError(EvalsmithError):
     exit_code = 2
 
 
+class AuthorError(EvalsmithError):
+    """Capability spec is malformed or the auto-authoring heuristic failed."""
+
+    exit_code = 2
+
+
+class IntakeError(EvalsmithError):
+    """Incident report is malformed, untrustworthy, or cannot be turned into a
+    valid planted-mutant control (escaped-bug flywheel, milestone 3)."""
+
+    exit_code = 2
+
+
+class AdapterError(EvalsmithError):
+    """An adapter name cannot be resolved, or the requested adapter is unusable
+    (model-agnostic runner, milestone 5). A bad --adapter is a usage error."""
+
+    exit_code = 2
+
+
 class IntegrityError(EvalsmithError):
     """Scorecard integrity could not be verified."""
 

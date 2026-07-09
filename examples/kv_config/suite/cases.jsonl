@@ -1,0 +1,34 @@
+{"id": "basic_two_keys", "input": {"text": "host=localhost\nport=8080\n"}, "assertion": {"kind": "equals", "target": {"config": {"host": "localhost", "port": 8080}}}, "weight": 1}
+{"id": "trim_key_and_value", "input": {"text": "  host  =   example.com  \n"}, "assertion": {"kind": "equals", "target": {"config": {"host": "example.com"}}}, "weight": 2}
+{"id": "coerce_int", "input": {"text": "port=8080\n"}, "assertion": {"kind": "jsonpath_equals", "target": {"path": "config.port", "value": 8080}}, "weight": 2}
+{"id": "coerce_negative_int", "input": {"text": "offset=-12\n"}, "assertion": {"kind": "jsonpath_equals", "target": {"path": "config.offset", "value": -12}}, "weight": 1}
+{"id": "coerce_float", "input": {"text": "ratio=1.5\n"}, "assertion": {"kind": "jsonpath_equals", "target": {"path": "config.ratio", "value": 1.5}}, "weight": 2}
+{"id": "coerce_float_exp", "input": {"text": "scale=1e3\n"}, "assertion": {"kind": "jsonpath_equals", "target": {"path": "config.scale", "value": 1000.0}}, "weight": 1}
+{"id": "coerce_bool_true", "input": {"text": "debug=true\n"}, "assertion": {"kind": "equals", "target": {"config": {"debug": true}}}, "weight": 2}
+{"id": "coerce_bool_false", "input": {"text": "debug=false\n"}, "assertion": {"kind": "equals", "target": {"config": {"debug": false}}}, "weight": 2}
+{"id": "string_stays_string", "input": {"text": "name=Alice\n"}, "assertion": {"kind": "equals", "target": {"config": {"name": "Alice"}}}, "weight": 1}
+{"id": "true_like_string_not_bool", "input": {"text": "label=True\n"}, "assertion": {"kind": "equals", "target": {"config": {"label": "True"}}}, "weight": 2}
+{"id": "int_not_coerced_to_string", "input": {"text": "n=42\n"}, "assertion": {"kind": "jsonpath_equals", "target": {"path": "config.n", "value": 42}}, "weight": 2}
+{"id": "bool_not_coerced_to_int", "input": {"text": "flag=true\n"}, "assertion": {"kind": "jsonpath_equals", "target": {"path": "config.flag", "value": true}}, "weight": 2}
+{"id": "zero_int_preserved", "input": {"text": "count=0\n"}, "assertion": {"kind": "jsonpath_equals", "target": {"path": "config.count", "value": 0}}, "weight": 2}
+{"id": "empty_value_is_empty_string", "input": {"text": "blank=\n"}, "assertion": {"kind": "equals", "target": {"config": {"blank": ""}}}, "weight": 1}
+{"id": "skip_blank_lines", "input": {"text": "\n\nhost=h\n\n"}, "assertion": {"kind": "equals", "target": {"config": {"host": "h"}}}, "weight": 1}
+{"id": "skip_full_comment_line", "input": {"text": "# this is a comment\nhost=h\n"}, "assertion": {"kind": "equals", "target": {"config": {"host": "h"}}}, "weight": 2}
+{"id": "strip_inline_comment", "input": {"text": "host=h  # trailing note\n"}, "assertion": {"kind": "equals", "target": {"config": {"host": "h"}}}, "weight": 2}
+{"id": "comment_only_after_strip_skipped", "input": {"text": "   # spaced comment\nport=1\n"}, "assertion": {"kind": "equals", "target": {"config": {"port": 1}}}, "weight": 1}
+{"id": "split_on_first_equals", "input": {"text": "expr=a=b=c\n"}, "assertion": {"kind": "equals", "target": {"config": {"expr": "a=b=c"}}}, "weight": 2}
+{"id": "duplicate_key_last_wins", "input": {"text": "k=1\nk=2\n"}, "assertion": {"kind": "jsonpath_equals", "target": {"path": "config.k", "value": 2}}, "weight": 2}
+{"id": "duplicate_key_last_wins_string", "input": {"text": "env=dev\nenv=prod\n"}, "assertion": {"kind": "equals", "target": {"config": {"env": "prod"}}}, "weight": 2}
+{"id": "line_without_equals_skipped", "input": {"text": "garbage line\nhost=h\n"}, "assertion": {"kind": "equals", "target": {"config": {"host": "h"}}}, "weight": 2}
+{"id": "value_with_spaces_inside", "input": {"text": "msg=hello world\n"}, "assertion": {"kind": "equals", "target": {"config": {"msg": "hello world"}}}, "weight": 1}
+{"id": "quotes_kept_verbatim", "input": {"text": "path=\"/etc/app\"\n"}, "assertion": {"kind": "equals", "target": {"config": {"path": "\"/etc/app\""}}}, "weight": 2}
+{"id": "no_trailing_newline", "input": {"text": "a=1"}, "assertion": {"kind": "jsonpath_equals", "target": {"path": "config.a", "value": 1}}, "weight": 1}
+{"id": "multiple_mixed_lines", "input": {"text": "host=localhost\nport=8080\ndebug=true\nratio=2.5\nname=svc\n"}, "assertion": {"kind": "equals", "target": {"config": {"host": "localhost", "port": 8080, "debug": true, "ratio": 2.5, "name": "svc"}}}, "weight": 1}
+{"id": "key_case_preserved", "input": {"text": "LogLevel=info\n"}, "assertion": {"kind": "equals", "target": {"config": {"LogLevel": "info"}}}, "weight": 2}
+{"id": "config_key_present", "input": {"text": "a=1\n"}, "assertion": {"kind": "contains_keys", "target": ["config"]}, "weight": 1}
+{"id": "empty_input_empty_config", "input": {"text": ""}, "assertion": {"kind": "equals", "target": {"config": {}}}, "weight": 2}
+{"id": "all_comments_empty_config", "input": {"text": "# only\n# comments\n"}, "assertion": {"kind": "equals", "target": {"config": {}}}, "weight": 1}
+{"id": "valid_json_output", "input": {"text": "a=1\n"}, "assertion": {"kind": "regex_match", "target": "config"}, "weight": 1}
+{"id": "exit_zero_on_basic", "input": {"text": "host=h\n"}, "assertion": {"kind": "exit_zero", "target": null}, "weight": 1}
+{"id": "exit_zero_on_empty", "input": {"text": ""}, "assertion": {"kind": "exit_zero", "target": null}, "weight": 2}
+{"id": "exit_zero_on_garbage", "input": {"text": "no equals here\njust text\n"}, "assertion": {"kind": "exit_zero", "target": null}, "weight": 1}

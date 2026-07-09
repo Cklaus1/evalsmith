@@ -10,12 +10,50 @@ from __future__ import annotations
 import json
 import re
 import sys
+import threading
 from typing import Any, List, Optional
 
 from . import sandbox
 from .errors import SuiteError
 from .hashing import leaf_hash
 from .model import Assertion, Subject, SubjectResult, Suite, TestCase
+
+# Subject stdout is untrusted; ``re`` has no interrupt, so a crafted string
+# against a backtracking-prone pattern (ReDoS) could otherwise pin the
+# (in-process, timeout-less) harness indefinitely. Two layers, both fail-closed
+# (over-cap / over-budget -> no match):
+#  1. a length cap — catastrophic backtracking scales with input length, and any
+#     well-formed JSON subject result is far under this bound; and
+#  2. a wall-clock watchdog for the short-but-pathological case the cap misses.
+_REGEX_MAX_PAYLOAD = 64 * 1024
+_REGEX_BUDGET_S = 1.0
+
+
+def _bounded_regex_search(pattern: str, payload: str) -> bool:
+    """``re.search`` bounded by length + a watchdog; fail-closed on overrun.
+
+    Python's ``re`` cannot be interrupted mid-match, so a runaway search keeps
+    burning CPU until it finishes on its own; the watchdog only stops *us* from
+    blocking on it. The result of an over-budget search is reported as a
+    non-match so a subject cannot stall the whole meta-eval.
+    """
+    if len(payload) > _REGEX_MAX_PAYLOAD:
+        return False
+
+    result: dict = {}
+
+    def _work() -> None:
+        try:
+            result["matched"] = re.search(pattern, payload) is not None
+        except re.error:
+            result["matched"] = False
+
+    t = threading.Thread(target=_work, daemon=True)
+    t.start()
+    t.join(_REGEX_BUDGET_S)
+    if t.is_alive():  # over budget -> fail closed (daemon is abandoned)
+        return False
+    return bool(result.get("matched", False))
 
 
 def _load_stdout_json(stdout: str) -> Optional[Any]:
@@ -139,9 +177,13 @@ def evaluate_assertion(
                 if isinstance(stdout_json, str)
                 else json.dumps(stdout_json, sort_keys=True)
             )
-            return re.search(target, payload) is not None
-        except re.error:
+        except (TypeError, ValueError):
             return False
+        # A subject controls ``payload``; a crafted string against a
+        # backtracking-prone pattern can otherwise hang the (in-process,
+        # timeout-less) harness forever. Bound the search with a wall-clock
+        # watchdog and fail closed (no match) if it does not complete.
+        return _bounded_regex_search(target, payload)
 
     # Unknown kind should have been rejected at load time; fail-closed.
     raise SuiteError(f"runner: unknown assertion kind {kind!r}")
@@ -160,6 +202,12 @@ def run_case(
     # exit_zero asserts purely on exit code; other kinds need parsed stdout.
     if case.assertion.kind == "exit_zero":
         return evaluate_assertion(case.assertion, None, inv.exit_code)
+    # Subject protocol (TECH_SPEC §5.1/§5.3): a subject signals success by
+    # exiting 0. A non-zero exit is a crash and MUST fail the case (INV-3) even
+    # if the subject happened to print correct-looking JSON to stdout *before*
+    # crashing — otherwise a broken/crashing subject silently grades green.
+    if inv.crashed:
+        return False
     stdout_json = _load_stdout_json(inv.stdout)
     return evaluate_assertion(case.assertion, stdout_json, inv.exit_code)
 

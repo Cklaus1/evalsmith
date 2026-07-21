@@ -18,8 +18,9 @@ to the exact inputs (TECH_SPEC §5.3 / A4).
 from __future__ import annotations
 
 import json
+import threading
 import time
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from .adapter import Adapter
 from .hashing import canonical_json, content_hash, leaf_hash, merkle_root
@@ -33,27 +34,66 @@ RUN_SCHEMA_VERSION = "evalsmith/run/1"
 #: Default prompt template — third parties may supply their own via --prompt-template.
 DEFAULT_PROMPT_TEMPLATE = "Input: {input}"
 
+#: Wall-clock budget (seconds) for a single adapter invocation. A real model
+#: endpoint can HANG (dropped connection, wedged server) without ever raising —
+#: an in-process ``adapter.invoke`` that never returns would otherwise wedge the
+#: whole run forever, defeating the reproducible-scorecard promise. Bounding each
+#: call means a hung adapter fails closed as a broken model (INV-3: a model that
+#: cannot answer is a test failure, never an abort). This bound is a wall-clock
+#: LIVENESS safeguard and is deliberately NOT part of the hashed body: for a
+#: well-behaved adapter that returns within budget it never fires, so the verdict
+#: stays byte-identical across parties regardless of its value; an adapter that
+#: trips it is non-deterministic (hangs) and thus outside the reproducibility
+#: guarantee by definition.
+DEFAULT_INVOKE_TIMEOUT_S = 60.0
+
 
 def _format_prompt(template: str, test_input: Any) -> str:
     """Substitute ``{input}`` in *template* with the canonical JSON of *test_input*."""
     return template.replace("{input}", canonical_json(test_input))
 
 
-def _invoke(adapter: Adapter, prompt: str, seed: int) -> Any:
+def _invoke(
+    adapter: Adapter, prompt: str, seed: int, timeout_s: Optional[float] = None
+) -> Any:
     """Call the adapter; return the raw string output, or ``None`` if broken.
 
     Mirrors the local-subject runner's INV-3 contract (TECH_SPEC §4.1/§10): a
-    broken model — one whose adapter raises (endpoint down, timeout, quota) or
-    returns a non-string — yields ``None`` so the case fails, never aborts. A
-    model that cannot answer is exactly the red signal an eval exists to surface.
+    broken model — one whose adapter raises (endpoint down, timeout, quota),
+    returns a non-string, or HANGS past ``timeout_s`` — yields ``None`` so the
+    case fails, never aborts. A model that cannot answer is exactly the red
+    signal an eval exists to surface.
+
+    When ``timeout_s`` is ``None`` the call runs inline (unbounded). When set, it
+    runs in a daemon watchdog thread; if the adapter does not return within the
+    budget the abandoned thread is left to die and the invocation fails closed.
+    Python cannot interrupt a wedged call, so the watchdog only stops *us* from
+    blocking on it — the same fail-closed pattern the regex guard uses.
     """
-    try:
-        raw = adapter.invoke(prompt, seed)
-    except Exception:
-        return None
+    if timeout_s is None:
+        try:
+            raw = adapter.invoke(prompt, seed)
+        except Exception:
+            return None
+    else:
+        box: Dict[str, Any] = {}
+
+        def _work() -> None:
+            try:
+                box["raw"] = adapter.invoke(prompt, seed)
+            except Exception:
+                box["raw"] = None
+
+        t = threading.Thread(target=_work, daemon=True)
+        t.start()
+        t.join(timeout_s)
+        if t.is_alive():  # hung past budget -> fail closed (daemon abandoned)
+            return None
+        raw = box.get("raw")
     if not isinstance(raw, str):
-        # The Adapter contract is invoke(...) -> str; anything else is a broken
-        # adapter response and fails closed rather than crashing assertion eval.
+        # The Adapter contract is invoke(...) -> str; anything else (including a
+        # broken/timed-out call recorded as None) fails closed rather than
+        # crashing assertion eval.
         return None
     return raw
 
@@ -76,9 +116,10 @@ def _run_test(
     prompt: str,
     seed: int,
     assertion: Any,
+    timeout_s: Optional[float] = None,
 ) -> bool:
     """Call the adapter, parse output, evaluate assertion. Returns True on pass."""
-    return _grade(assertion, _invoke(adapter, prompt, seed))
+    return _grade(assertion, _invoke(adapter, prompt, seed, timeout_s))
 
 
 def run_suite_against_adapter(
@@ -87,6 +128,7 @@ def run_suite_against_adapter(
     model_version: str,
     seed: int,
     prompt_template: str = DEFAULT_PROMPT_TEMPLATE,
+    invoke_timeout_s: Optional[float] = DEFAULT_INVOKE_TIMEOUT_S,
 ) -> Dict[str, Any]:
     """Execute *suite* against *adapter* and return a run scorecard dict.
 
@@ -111,7 +153,7 @@ def run_suite_against_adapter(
     per_test: List[Dict[str, Any]] = []
     for tc in sorted(suite.cases, key=lambda c: c.id):
         prompt = _format_prompt(prompt_template, tc.input)
-        raw = _invoke(adapter, prompt, seed)
+        raw = _invoke(adapter, prompt, seed, invoke_timeout_s)
         passed = _grade(tc.assertion, raw)
         entry: Dict[str, Any] = {
             "test_id": tc.id,
@@ -132,7 +174,13 @@ def run_suite_against_adapter(
     total = len(per_test)
     passed_count = sum(1 for t in per_test if t["passed"])
     pass_rate = round(passed_count / total, 6) if total > 0 else 0.0
-    decision = "PASSED" if passed_count == total else "FAILED"
+    # ``total > 0`` guard: an empty suite is a vacuous non-result, not a pass.
+    # This MUST match ``scorecard._verify_run``'s re-derivation exactly — without
+    # the guard, emission would stamp PASSED for total==0 while verify re-derives
+    # FAILED, so a scorecard the runner just wrote would fail its own integrity
+    # check (emit/verify divergence). Loader forbids empty suites, but the public
+    # API accepts a hand-built Suite, so the two paths must agree.
+    decision = "PASSED" if (total > 0 and passed_count == total) else "FAILED"
 
     body: Dict[str, Any] = {
         "schema_version": RUN_SCHEMA_VERSION,

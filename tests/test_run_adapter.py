@@ -241,3 +241,64 @@ def test_mock_adapter_deterministic():
     assert m.invoke("hello", 5) == m.invoke("hello", 5)
     assert m.invoke("hello", 5) != m.invoke("hello", 6)
     assert m.invoke("a", 5) != m.invoke("b", 5)
+
+
+# --- edge cases: empty suite emit/verify agreement ---------------------------
+
+
+def test_empty_suite_emit_and_verify_agree(tmp_path):
+    """A run over a zero-case suite must not be stamped PASSED (vacuous truth),
+    and — critically — emission must agree with verification. Regression for an
+    emit/verify divergence where the runner wrote decision=PASSED for total==0
+    while `_verify_run` re-derived FAILED, so the freshly written scorecard could
+    not pass its own integrity check."""
+    from evalsmith.model import Capability, Suite
+
+    empty = Suite(capability=Capability(id="c", title="t", description="d", version="1"), cases=[])
+    card = run_suite_against_adapter(empty, MockAdapter(), "m@1", seed=1)
+    assert card["decision"] == "FAILED"  # empty != vacuous pass
+    assert card["totals"]["total"] == 0
+    out = str(tmp_path / "empty.json")
+    scorecard.write(card, out)
+    assert scorecard.verify(out) is True  # emit and verify agree
+
+
+# --- edge cases: a hanging adapter must not wedge the run --------------------
+
+
+def test_invoke_times_out_on_hanging_adapter():
+    """A hung adapter (never returns, never raises) fails closed as None rather
+    than blocking the runner forever."""
+    import time as _time
+
+    from evalsmith.runner_model import _invoke
+
+    class Hang:
+        adapter_name = "hang"
+
+        def invoke(self, prompt, seed):
+            _time.sleep(30)  # far past the tiny budget below
+            return "{}"
+
+    assert _invoke(Hang(), "p", 1, timeout_s=0.1) is None
+
+
+def test_hanging_adapter_does_not_wedge_full_run(example_root):
+    """The whole run completes (bounded) with a FAILED verdict when the adapter
+    hangs on every case — the reproducible-scorecard promise cannot be defeated
+    by a single wedged endpoint."""
+    import time as _time
+
+    suite = _load_suite(example_root)
+
+    class Hang:
+        adapter_name = "hang"
+
+        def invoke(self, prompt, seed):
+            _time.sleep(30)
+            return "{}"
+
+    card = run_suite_against_adapter(suite, Hang(), "m@1", seed=1, invoke_timeout_s=0.05)
+    assert card["decision"] == "FAILED"
+    assert card["totals"]["passed"] == 0
+    assert card["totals"]["total"] > 0

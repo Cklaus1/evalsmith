@@ -341,6 +341,12 @@ def _verify_run(body: Dict[str, Any], integrity: Dict[str, Any]) -> bool:
     passed = totals.get("passed")
     if not isinstance(total, int) or not isinstance(passed, int):
         return False
+    # ``total`` MUST equal the number of merkle-bound per-test leaves; otherwise a
+    # FAILED run (e.g. 2/30) could be forged as PASSED (total=passed=2) with the
+    # real leaves left intact, and verification would still pass — making the
+    # per-test evidence decorative (mirrors the meta-eval totals binding).
+    if total != len(per_test):
+        return False
     if passed != sum(1 for e in per_test if e.get("passed") is True):
         return False
     expected_decision = "PASSED" if (total > 0 and passed == total) else "FAILED"

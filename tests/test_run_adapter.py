@@ -119,6 +119,36 @@ def test_verify_run_scorecard_tampered_decision(tmp_path, example_root):
     assert scorecard.verify(out) is False
 
 
+def test_verify_run_scorecard_total_bound_to_leaves(tmp_path, example_root):
+    """A FAILED run must not be forgeable as PASSED by shrinking `total` to
+    `passed` while leaving the real (merkle-bound) per-test leaves intact.
+
+    The mock adapter fails most cases, so the honest decision is FAILED. Forge
+    total==passed and decision=PASSED, then FULLY re-sign; verify must reject it
+    because `total` is bound to the number of per-test leaves (the M5 trust
+    mechanism's per-test evidence is not decorative).
+    """
+    from evalsmith.hashing import content_hash, merkle_root
+
+    out = str(tmp_path / "run.json")
+    main([
+        "run", "--suite", example_root, "--adapter", "mock",
+        "--model-version", "m@1", "--seed", "7", "--out", out,
+    ])
+    card = json.load(open(out))
+    assert card["decision"] == "FAILED"  # mock fails most cases
+    assert len(card["per_test"]) > card["totals"]["passed"]
+
+    card["totals"]["total"] = card["totals"]["passed"]  # lie: total == passed
+    card["decision"] = "PASSED"  # lie
+    body = {k: v for k, v in card.items() if k not in ("integrity", "meta")}
+    card["integrity"]["payload_hash"] = content_hash(body)
+    leaves = [t["leaf_hash"] for t in sorted(card["per_test"], key=lambda t: t["test_id"])]
+    card["integrity"]["merkle_root"] = merkle_root(leaves)
+    open(out, "w").write(json.dumps(card, sort_keys=True, separators=(",", ":")))
+    assert scorecard.verify(out) is False
+
+
 # --- usage / failure paths ----------------------------------------------------
 
 

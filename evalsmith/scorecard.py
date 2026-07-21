@@ -385,17 +385,47 @@ def verify(path: str) -> bool:
 
     body = _body_without_integrity_and_meta(scorecard)
 
-    # Route on schema: run scorecards have a distinct, simpler structure.
-    schema = body.get("schema_version", "")
-    if isinstance(schema, str) and schema.startswith("evalsmith/run/"):
-        return _verify_run(body, integrity)
+    # The scorecard is UNTRUSTED input (verify reads only this file). A crafted
+    # but structurally-malformed body — e.g. ``references`` holding strings, or a
+    # ``per_test`` entry missing ``test_id`` — must fail closed as "not verified"
+    # (return False), never crash out of verify with an uncaught KeyError/
+    # AttributeError (which the CLI would report as an internal error, exit 3,
+    # instead of an integrity mismatch, exit 1). Any structural exception below
+    # therefore means "this is not a valid, verifiable scorecard" -> False.
+    try:
+        # Route on schema: run scorecards have a distinct, simpler structure.
+        schema = body.get("schema_version", "")
+        if isinstance(schema, str) and schema.startswith("evalsmith/run/"):
+            return _verify_run(body, integrity)
+        return _verify_meta(body, integrity)
+    except (KeyError, TypeError, AttributeError, ValueError, IndexError):
+        return False
+
+
+def _verify_meta(body: Dict[str, Any], integrity: Dict[str, Any]) -> bool:
+    """Verify a meta-eval scorecard (schema ``evalsmith/1``). Reads only ``body``.
+
+    Assumes callers guard structural exceptions (see ``verify``); every guard
+    below is a *semantic* rejection (the scorecard is well-formed but its claims
+    do not re-derive), not a defense against malformed JSON.
+    """
+    refs = body.get("references")
+    muts = body.get("mutants")
+    per_test = body.get("per_test")
+    if not isinstance(refs, list) or not isinstance(muts, list) or not isinstance(
+        per_test, list
+    ):
+        return False
+    for sub in refs + muts:
+        if not isinstance(sub, dict):
+            return False
 
     # 1. payload hash
     if content_hash(body) != integrity["payload_hash"]:
         return False
 
     # 2. each subject leaf hash recomputed from its own payload
-    for sub in body.get("references", []) + body.get("mutants", []):
+    for sub in refs + muts:
         recomputed = leaf_hash(
             {k: v for k, v in sub.items() if k != "leaf_hash"}
         )

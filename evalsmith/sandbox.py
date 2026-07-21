@@ -46,19 +46,26 @@ def invoke(
     workdir = tempfile.mkdtemp(prefix="evalsmith_subject_")
     try:
         try:
+            # Capture stdout as BYTES (no text= decoding): a broken subject may
+            # emit invalid UTF-8, and strict decoding inside subprocess.run would
+            # raise UnicodeDecodeError, aborting the whole meta-eval (exit 3)
+            # instead of failing that one test. INV-3 / §4.1 require a broken
+            # subject to be a test FAILURE, never a harness crash, so we decode
+            # here with errors="replace" — garbage output becomes garbage text
+            # that fails the (JSON) assertion downstream.
             proc = subprocess.run(
                 [interpreter, script_path],
-                input=stdin_line,
+                input=stdin_line.encode("utf-8"),
                 env=dict(SCRUBBED_ENV),
                 cwd=workdir,
                 capture_output=True,
-                text=True,
                 timeout=timeout_s,
             )
         except subprocess.TimeoutExpired:
             return Invocation(stdout="", exit_code=-1, timed_out=True, crashed=True)
+        stdout = (proc.stdout or b"").decode("utf-8", errors="replace")
         return Invocation(
-            stdout=proc.stdout,
+            stdout=stdout,
             exit_code=proc.returncode,
             timed_out=False,
             crashed=proc.returncode != 0,

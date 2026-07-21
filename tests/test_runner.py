@@ -51,6 +51,41 @@ def test_sandbox_timeout(tmp_path):
     assert inv.crashed
 
 
+def test_sandbox_invalid_utf8_stdout_does_not_raise(tmp_path):
+    """A subject emitting invalid UTF-8 must not crash the harness (INV-3).
+
+    Strict decoding inside subprocess.run(text=True) would raise
+    UnicodeDecodeError and abort the whole meta-eval; the sandbox decodes
+    leniently so garbage bytes become garbage text instead.
+    """
+    script = tmp_path / "badutf8.py"
+    script.write_text(
+        "import os,sys\nsys.stdin.readline()\n"
+        r"os.write(1, b'\xff\xfe\x80 not valid utf8\n')" + "\n",
+        encoding="utf-8",
+    )
+    inv = sandbox.invoke(sys.executable, str(script), "{}\n", 10)  # must not raise
+    assert isinstance(inv.stdout, str)
+    assert "�" in inv.stdout  # replacement char present
+    assert inv.exit_code == 0
+
+
+def test_invalid_utf8_subject_is_fail_not_crash(tmp_path):
+    """INV-3 end-to-end: a mutant whose output is invalid UTF-8 is KILLED (its
+    test fails), never an abort of the run."""
+    body = (
+        "# mutation_note: emits invalid utf-8 bytes\n"
+        "import os,sys\nsys.stdin.readline()\n"
+        r"os.write(1, b'\xff\xfe garbage')" + "\n"
+    )
+    subj = _make_subject(tmp_path, "mbad.py", body, kind="mutant")
+    case = TestCase("t", {"fields": [1]}, Assertion("equals", {"result": [1]}))
+    res = runner.run_suite(_suite(case), subj)  # must not raise
+    assert res.per_test_pass["t"] is False
+    assert res.observed == "fail_some"
+    assert res.killed is True
+
+
 def test_sandbox_uses_passed_interpreter(tmp_path):
     script = tmp_path / "interp.py"
     script.write_text(

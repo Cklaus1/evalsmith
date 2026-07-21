@@ -71,6 +71,77 @@ def test_verify_round_trip(tmp_path, example_root):
     assert scorecard.verify(out) is True
 
 
+def test_totals_must_match_leaves_even_if_rehashed(tmp_path, example_root):
+    """B2/INV-11: the per-subject discrimination leaves are not decorative.
+
+    Forge a RELEASED scorecard whose merkle-bound mutant leaf says the mutant
+    SURVIVED (observed=pass_all, killed=False) while leaving totals claiming
+    kill_rate=1.0 / all killed, then FULLY re-sign (payload_hash + merkle_root).
+    The leaves now contradict the totals; verify must reject it because it
+    re-derives totals from the leaves — otherwise a consumer trusting 'verified'
+    would inherit a false discrimination guarantee.
+    """
+    out = str(tmp_path / "sc.json")
+    card = _score(example_root, out)
+    assert scorecard.verify(out) is True
+
+    m = card["mutants"][0]
+    assert m["observed"] == "fail_some"  # this mutant really was killed
+    for k in m["per_test_pass"]:
+        m["per_test_pass"][k] = True
+    m["observed"] = "pass_all"
+    m["killed"] = False
+    m["leaf_hash"] = hashing.leaf_hash({k: v for k, v in m.items() if k != "leaf_hash"})
+    # totals still claim kill_rate 1.0 / all killed; re-sign the whole body.
+    body = {k: v for k, v in card.items() if k not in ("integrity", "meta")}
+    card["integrity"]["payload_hash"] = hashing.content_hash(body)
+    card["integrity"]["merkle_root"] = scorecard.merkle_root(
+        scorecard._merkle_leaves(body)
+    )
+    open(out, "w").write(json.dumps(card, sort_keys=True, separators=(",", ":")))
+    assert scorecard.verify(out) is False
+
+
+def test_per_test_discrimination_must_match_leaves(tmp_path, example_root):
+    """A forged per-test discrimination table (inconsistent with the subject
+    leaves) is rejected even after a full re-sign."""
+    out = str(tmp_path / "sc.json")
+    card = _score(example_root, out)
+    # Invent a discriminating claim for a test that in truth kills nothing extra:
+    # append a fake mutant id to some per_test entry's kills list.
+    target = next(t for t in card["per_test"] if t["kills_mutants"])
+    target["kills_mutants"] = sorted(target["kills_mutants"] + ["m999_forged"])
+    body = {k: v for k, v in card.items() if k not in ("integrity", "meta")}
+    card["integrity"]["payload_hash"] = hashing.content_hash(body)
+    card["integrity"]["merkle_root"] = scorecard.merkle_root(
+        scorecard._merkle_leaves(body)
+    )
+    open(out, "w").write(json.dumps(card, sort_keys=True, separators=(",", ":")))
+    assert scorecard.verify(out) is False
+
+
+def test_observed_flag_bound_to_per_test_pass(tmp_path, example_root):
+    """A reference leaf whose observed=pass_all but per_test_pass contains a
+    False is self-inconsistent and rejected (observed is bound to the booleans),
+    even after a full re-sign."""
+    out = str(tmp_path / "sc.json")
+    card = _score(example_root, out)
+    ref = card["references"][0]
+    some_key = sorted(ref["per_test_pass"].keys())[0]
+    ref["per_test_pass"][some_key] = False  # now truly fails a test...
+    # ...but leave observed='pass_all' (the lie) and re-sign everything.
+    ref["leaf_hash"] = hashing.leaf_hash(
+        {k: v for k, v in ref.items() if k != "leaf_hash"}
+    )
+    body = {k: v for k, v in card.items() if k not in ("integrity", "meta")}
+    card["integrity"]["payload_hash"] = hashing.content_hash(body)
+    card["integrity"]["merkle_root"] = scorecard.merkle_root(
+        scorecard._merkle_leaves(body)
+    )
+    open(out, "w").write(json.dumps(card, sort_keys=True, separators=(",", ":")))
+    assert scorecard.verify(out) is False
+
+
 def test_coverage_block_present_and_correct(tmp_path, example_root):
     """The coverage block carries an honest, correct point-estimate basis."""
     out = str(tmp_path / "sc.json")

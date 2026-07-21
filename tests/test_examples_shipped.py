@@ -42,3 +42,20 @@ def test_example_is_releasable(tmp_path, example_root):
     assert card["totals"]["false_fail_rate"] == 0.0
     assert card["totals"]["mutants_total"] >= 20
     assert card["totals"]["references_total"] >= 2
+
+
+def test_every_shipped_suite_is_releasable(tmp_path, any_example_root):
+    """Milestone 1 is a per-suite guarantee: 'for each shipped eval suite'.
+    A single hardcoded example is not sufficient evidence — every suite under
+    examples/ must independently clear the kill-rate/false-fail bar."""
+    out = str(tmp_path / "sc.json")
+    code = main(["score", "--root", any_example_root, "--out", out])
+    assert code == 0  # RELEASED
+    import json
+
+    card = json.loads(open(out).read())
+    assert card["decision"] == "RELEASED"
+    assert card["totals"]["kill_rate"] >= 0.95
+    assert card["totals"]["false_fail_rate"] == 0.0
+    assert card["totals"]["mutants_total"] >= 20
+    assert card["totals"]["references_total"] >= 2

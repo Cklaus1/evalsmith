@@ -87,6 +87,58 @@ def test_coverage_inconsistency_rejected_even_if_rehashed(tmp_path, example_root
     assert scorecard.verify(out) is False
 
 
+def _write_signed(path, body):
+    """Write *body* with a CORRECT payload_hash so verification gets past the
+    payload-hash check and into the structural/self-consistency logic."""
+    card = dict(body)
+    card["integrity"] = {
+        "payload_hash": hashing.content_hash(body),
+        "merkle_root": "b" * 64,
+        "algo": "sha256",
+    }
+    open(path, "w").write(json.dumps(card, sort_keys=True, separators=(",", ":")))
+
+
+def test_verify_malformed_meta_scorecard_fails_closed_not_crash(tmp_path):
+    """A crafted, correctly-signed but structurally-malformed meta scorecard must
+    verify to False, never raise (which the CLI would surface as exit 3 internal
+    error instead of exit 1 integrity mismatch). verify reads UNTRUSTED input.
+    """
+    out = str(tmp_path / "sc.json")
+    cases = [
+        # references holding a bare string instead of a subject dict
+        {"schema_version": "evalsmith/1", "references": ["x"], "mutants": [],
+         "per_test": [], "totals": {}, "coverage": {}, "decision": "BLOCKED",
+         "decision_reasons": []},
+        # a per_test entry missing its test_id (breaks merkle leaf ordering)
+        {"schema_version": "evalsmith/1", "references": [], "mutants": [],
+         "per_test": [{"kills_mutants": []}], "totals": {}, "coverage": {},
+         "decision": "BLOCKED", "decision_reasons": []},
+        # references not even a list
+        {"schema_version": "evalsmith/1", "references": {"nope": 1}, "mutants": [],
+         "per_test": [], "totals": {}, "coverage": {}, "decision": "BLOCKED",
+         "decision_reasons": []},
+    ]
+    for body in cases:
+        _write_signed(out, body)
+        assert scorecard.verify(out) is False  # must not raise
+
+
+def test_verify_malformed_run_scorecard_fails_closed_not_crash(tmp_path):
+    """Same fail-closed guarantee for the model-agnostic run scorecard: a
+    per_test entry missing test_id must not crash verify."""
+    out = str(tmp_path / "run.json")
+    leaf = hashing.content_hash({"passed": True})
+    body = {
+        "schema_version": "evalsmith/run/1",
+        "per_test": [{"passed": True, "leaf_hash": leaf}],  # no test_id
+        "totals": {"total": 1, "passed": 1},
+        "decision": "PASSED",
+    }
+    _write_signed(out, body)
+    assert scorecard.verify(out) is False  # must not raise
+
+
 def test_fail_closed_no_scorecard(tmp_path):
     """A4/A5: malformed inputs exit non-zero and write NO scorecard."""
     from evalsmith.cli import main

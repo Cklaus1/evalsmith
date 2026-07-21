@@ -48,7 +48,7 @@ def invoke(
         try:
             # Capture stdout as BYTES (no text= decoding): a broken subject may
             # emit invalid UTF-8, and strict decoding inside subprocess.run would
-            # raise UnicodeDecodeError, aborting the whole meta-eval (exit 3)
+            # raise UnicodeDecodeError, aborting the whole meta-eval run (exit 3)
             # instead of failing that one test. INV-3 / §4.1 require a broken
             # subject to be a test FAILURE, never a harness crash, so we decode
             # here with errors="replace" — garbage output becomes garbage text
